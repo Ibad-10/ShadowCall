@@ -109,9 +109,13 @@ class State:
         self.s = get_settings()
         if db_path:
             self.s.db_path = db_path
-        elif self.s.replay and not os.environ.get("SHADOWCALL_DB"):
-            self.s.db_path = str(ROOT / "data" / "replay.db")  # never overwrite a mock or live database
+        configured = Path(self.s.db_path)
+        if self.s.replay and not db_path:
+            self.s.db_path = str(configured.with_name("replay.db"))  # never overwrite a mock or live database
         self.store = Store(self.s.db_path)
+        # Accounts stay in the SHADOWCALL_DB database, so switching to replay doesn't lock anyone out.
+        own_accounts = os.environ.get("SHADOWCALL_DB") and configured != Path(self.s.db_path)
+        self.accounts = Store(str(configured)) if own_accounts else self.store
         self.store.execute("CREATE TABLE IF NOT EXISTS cards (id TEXT PRIMARY KEY, body TEXT)")
         self.last_report: dict | None = None
         self.policy = "v1"
@@ -155,7 +159,7 @@ def create_app(db_path: str | None = None, auth_enabled: bool | None = None) -> 
     app = FastAPI(title="ShadowCall", docs_url=None, redoc_url=None, openapi_url=None)
     st = State(db_path)
     app.state.st = st
-    auth = Auth(st.store, enabled=_bool("SHADOWCALL_AUTH", True) if auth_enabled is None else auth_enabled,
+    auth = Auth(st.accounts, enabled=_bool("SHADOWCALL_AUTH", True) if auth_enabled is None else auth_enabled,
                 signup_open=_bool("SHADOWCALL_SIGNUP", True))
     auth.seed_demo()
     app.state.auth = auth

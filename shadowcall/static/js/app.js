@@ -39,6 +39,7 @@ function confirmBox(title, body, okLabel = "Confirm", danger = true) {
   const ok = $("[data-confirm-ok]");
   ok.textContent = okLabel;
   ok.className = `btn ${danger ? "btn-danger" : "btn-primary"}`;
+  d.returnValue = ""; // Esc keeps the last value, so an earlier "ok" would count as a yes
   d.showModal();
   return new Promise((res) => d.addEventListener("close", () => res(d.returnValue === "ok"), { once: true }));
 }

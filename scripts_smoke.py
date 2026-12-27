@@ -6,7 +6,7 @@ from shadowcall import synth, evalh
 from shadowcall.verify import make_claim_checker
 
 s = get_settings(); assert s.live, "set SHADOWCALL_MODE=live"
-s.db_path = os.environ.get("SHADOWCALL_DB", "data/smoke.db")
+s.db_path = os.environ.get("SHADOWCALL_DB") or "data/smoke.db"
 store = Store(s.db_path)
 cards = synth.load("data/cards_v1_s7.jsonl")
 # 7 training + 3 held-out, preferring varied tags

@@ -6,6 +6,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 COPY shadowcall ./shadowcall
+COPY data/live_replay.json ./data/live_replay.json
 RUN useradd --create-home --uid 10001 app && mkdir -p /data && chown app /data
 USER app
 VOLUME ["/data"]

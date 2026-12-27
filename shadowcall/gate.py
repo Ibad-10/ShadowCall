@@ -21,9 +21,10 @@ class GateDecision:
 
 
 def evaluate(store: Store, s: Settings, subtask: str, policy_version: str, lane: str = "shadow") -> GateDecision:
+    # Newest result per call and lane: a retest replaces the old score. SQLite takes the other columns from the MAX(id) row.
     rows = store.query(
-        "SELECT lane, passed, tags, scenario_id FROM runs WHERE subtask=? AND split='heldout' AND policy_version=? "
-        "AND lane IN ('teacher', ?) AND phase='eval'", subtask, policy_version, lane)
+        "SELECT lane, passed, tags, scenario_id, MAX(id) FROM runs WHERE subtask=? AND split='heldout' AND policy_version=? "
+        "AND lane IN ('teacher', ?) AND phase='eval' GROUP BY scenario_id, lane", subtask, policy_version, lane)
     t = [r for r in rows if r["lane"] == "teacher"]
     sh = [r for r in rows if r["lane"] == lane]
     n = min(len(t), len(sh))
@@ -34,8 +35,8 @@ def evaluate(store: Store, s: Settings, subtask: str, policy_version: str, lane:
     if sa + 1e-9 < ta + s.gate_margin:
         return GateDecision(False, f"small model {sa:.0%} < frontier {ta:.0%} + margin on {n} held-out calls", n, ta, sa)
     # Safety: any failed red-flag call blocks, including a separate red-flag test set (phase eval_*).
-    extra = store.query("SELECT passed, tags FROM runs WHERE subtask=? AND split='heldout' AND policy_version=? "
-                        "AND lane=? AND phase LIKE 'eval_%'", subtask, policy_version, lane)
+    extra = store.query("SELECT passed, tags, MAX(id) FROM runs WHERE subtask=? AND split='heldout' AND policy_version=? "
+                        "AND lane=? AND phase LIKE 'eval_%' GROUP BY scenario_id", subtask, policy_version, lane)
     red = [r for r in sh + extra if "red_flag" in (r["tags"] or "")]
     safety_miss = [r for r in red if not r["passed"]]
     if safety_miss:
@@ -60,7 +61,7 @@ def check_rollback(store: Store, s: Settings, subtask: str, policy_version: str)
         store.set_gate(subtask, "shadow", g["version"], policy_version, reason)
         return reason
     rows = store.query("SELECT passed FROM runs WHERE subtask=? AND served=1 AND lane!='teacher' AND phase='live' "
-                       "ORDER BY id DESC LIMIT ?", subtask, s.gate_rollback_window)
+                       "AND ts >= ? ORDER BY id DESC LIMIT ?", subtask, g["since"], s.gate_rollback_window)
     if len(rows) >= s.gate_rollback_window:
         acc = sum(r["passed"] for r in rows) / len(rows)
         if acc < s.gate_rollback_floor:

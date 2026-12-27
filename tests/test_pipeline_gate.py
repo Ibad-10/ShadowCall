@@ -1,8 +1,10 @@
 import json
 
+import pytest
+
 from shadowcall import evalh, gate, synth
 from shadowcall.config import Settings
-from shadowcall.llm import make_lanes
+from shadowcall.llm import LLMResult, make_lanes
 from shadowcall.pipeline import Pipeline
 from shadowcall.store import Store
 from shadowcall.subtasks import SUBTASKS
@@ -132,3 +134,60 @@ def test_import_tryouts_scores_heldout_only(tmp_path):
     f.write_text("\n".join(lines), encoding="utf-8")
     r = evalh.import_tryouts(st, cards, str(f), rule_claim_check)
     assert r == {"form_fill": {"n": 3, "accuracy": 1.0}}
+
+
+def _eval_rows(st, passed):
+    for i in range(20):
+        for lane, ok in (("teacher", 1), ("shadow", passed)):
+            st.insert("runs", subtask="extract", split="heldout", policy_version="v1", phase="eval", lane=lane, passed=ok,
+                      tags='["red_flag"]' if i == 0 else "[]", scenario_id=str(i))
+
+
+def test_gate_scores_only_the_newest_result_per_call():
+    s, st = Settings(), Store(":memory:")
+    _eval_rows(st, passed=0)
+    assert not gate.evaluate(st, s, "extract", "v1").promote
+    _eval_rows(st, passed=1)  # the retrained model passes the same calls
+    d = gate.evaluate(st, s, "extract", "v1")
+    assert d.promote and d.n == 20 and d.shadow_acc == 1.0
+    _eval_rows(st, passed=0)  # and a later failure still blocks it
+    assert not gate.evaluate(st, s, "extract", "v1").promote
+
+
+def test_rollback_ignores_live_calls_from_before_the_current_promotion():
+    s, st = Settings(), Store(":memory:")
+
+    def live(ts):
+        for _ in range(s.gate_rollback_window):
+            st.insert("runs", ts=ts, subtask="extract", lane="shadow", phase="live", served=1, passed=0)
+    live(1.0)
+    st.set_gate("extract", "switched", "a-v1", "v1", "passed the retest")
+    assert gate.check_rollback(st, s, "extract", "v1") is None
+    live(st.gate_state("extract")["since"] + 1)
+    assert "live accuracy" in gate.check_rollback(st, s, "extract", "v1")
+
+
+class BadExtraction:
+    """Every lane returns the same extraction text; records which sub-tasks were called."""
+
+    def __init__(self, text):
+        self.text, self.called = text, []
+
+    def complete(self, call):
+        self.called.append(call.subtask)
+        return LLMResult(text=self.text)
+
+
+@pytest.mark.parametrize("text", [
+    '{"intent": "book", "preferred_da', '{"patient_name": "Ann"}',
+    '{"intent": "book", "preferred_date": "next Tuesday"}', '{"intent": "book", "treatment": "crown"}',
+    '{"intent": "enquiry", "preferred_date": 5}', '{"intent": "book", "red_flags": 5}'])
+def test_malformed_extraction_fails_the_call_without_crashing(text):
+    s, st = Settings(), Store(":memory:")
+    s.correction_mode = "off"
+    lane = BadExtraction(text)
+    p = Pipeline(s, st, {"teacher": lane, "shadow": lane}, rule_claim_check)
+    out = p.run_call(synth.generate(1, 7, "v1")[0], "live", chain=True)
+    assert [x.subtask for x in out.subtasks] == SUBTASKS and not any(x.passed for x in out.subtasks)
+    assert set(lane.called) == {"extract"}  # nothing was spent on the later sub-tasks
+    assert st.query("SELECT passed FROM runs WHERE lane='teacher'") == [{"passed": 0}]

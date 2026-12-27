@@ -164,12 +164,15 @@ class Score:
 def score(subtask: str, output: dict | None, truth: dict, claim_check: Callable[[str, dict], bool] | None = None) -> Score:
     if output is None:
         return Score(False, ["<malformed>"], "not valid JSON")
-    wrong = [f for f in KEY_FIELDS[subtask] if _norm(f, output.get(f)) != _norm(f, truth.get(f))]
     note = ""
-    if subtask == "summary" and not wrong and claim_check is not None:
-        if not claim_check(output.get("summary", ""), truth):
-            wrong.append("summary_claims")
-            note = "summary makes a claim the evidence does not support"
+    try:
+        wrong = [f for f in KEY_FIELDS[subtask] if _norm(f, output.get(f)) != _norm(f, truth.get(f))]
+        if subtask == "summary" and not wrong and claim_check is not None:
+            if not claim_check(output.get("summary", ""), truth):
+                wrong.append("summary_claims")
+                note = "summary makes a claim the evidence does not support"
+    except (TypeError, ValueError):
+        return Score(False, ["<malformed>"], "a field has the wrong type")
     return Score(not wrong, wrong, note)
 
 

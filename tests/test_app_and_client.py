@@ -1,11 +1,14 @@
 import json
 import re
+import shlex
+from functools import partial
 from pathlib import Path
 
 import httpx
 from fastapi.testclient import TestClient
 
 from shadowcall.app import create_app
+from shadowcall.config import Settings
 from shadowcall.llm import Call, MubitClient
 from shadowcall.voice import clean_body, transcript_from_post_call
 
@@ -119,3 +122,38 @@ def test_client_retries_429_omits_temperature_and_sends_extra():
     assert r.request_id == "mreq_x" and len(seen) == 2 and waits
     assert "temperature" not in seen[1] and seen[1]["reasoning_effort"] == "low"
     assert seen[1]["metadata"]["session_id"] == "sess"
+
+
+def test_live_relay_omits_metadata_and_passes_on_upstream_errors(tmp_path, monkeypatch):
+    c = client(tmp_path)
+    monkeypatch.setenv("SHADOWCALL_MODE", "live")
+    monkeypatch.setenv("MUBIT_API_KEY", "test-key")
+    monkeypatch.delenv("TEACHER_SEND_SESSION_METADATA", raising=False)
+    seen, status = [], [200]
+
+    def handler(req):
+        seen.append(json.loads(req.content))
+        return httpx.Response(status[0], text="data: [DONE]\n\n" if status[0] == 200 else '{"error": {}}')
+
+    monkeypatch.setattr(httpx, "AsyncClient", partial(httpx.AsyncClient, transport=httpx.MockTransport(handler)))
+    post = lambda: c.post("/v1/chat/completions", json={"messages": [], "user_id": "u1"})
+    r = post()
+    assert r.status_code == 200 and r.text == "data: [DONE]\n\n" and "metadata" not in seen[0]
+    status[0] = 429
+    r = post()
+    assert r.status_code == 429 and not r.headers["content-type"].startswith("text/event-stream")
+
+
+def test_env_example_works_sourced_and_with_docker_env_file(monkeypatch):
+    lines = [x for x in (ROOT / ".env.example").read_text(encoding="utf-8").splitlines() if x and not x.startswith("#")]
+    env = dict(x.split("=", 1) for x in lines)  # Docker takes everything after the = as it is
+    assert {k: "".join(shlex.split(v, comments=True)) for k, v in env.items()} == env  # and the shell reads the same
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    s = Settings()
+    assert s.teacher_extra == s.shadow_extra == {"reasoning_effort": "low"} and s.mode == "mock"
+
+
+def test_blank_db_setting_means_the_default_file(monkeypatch):
+    monkeypatch.setenv("SHADOWCALL_DB", "")
+    assert Path(Settings().db_path) == ROOT / "data" / "shadowcall.db"
