@@ -65,7 +65,7 @@ Built with FastAPI plus plain HTML, CSS and JavaScript modules: no build step, n
 - Failed sign-ins are throttled (8 per 10 minutes per address and email).
 - The demo account comes from `DEMO_USER` / `DEMO_PASSWORD`. Nothing is hardcoded. With neither set, there is no demo account.
 - `SHADOWCALL_SIGNUP=false` makes it invite-only. `SHADOWCALL_AUTH=false` turns sign-in off (local use only).
-- The ElevenLabs routes (`/v1/...`, `/webhook/...`) don't use the session; they check `SHADOWCALL_ELEVENLABS_SECRET`.
+- The ElevenLabs routes (`/v1/...`, `/webhook/...`) don't use the session; `/v1` checks the bearer secret `SHADOWCALL_ELEVENLABS_SECRET` and `/webhook` checks the ElevenLabs signature with `SHADOWCALL_ELEVENLABS_WEBHOOK_SECRET`. In live mode each refuses requests until its secret is set.
 - Pages are sent as `text/html; charset=utf-8` with a strict Content-Security-Policy (no inline scripts).
 - In live mode, run buttons and Fast refresh ask before sending real calls, because they cost money and can push a task towards Mubit's 25-example training trigger.
 
@@ -111,7 +111,7 @@ python -m shadowcall.cli serve
 
 1. Expose port 8013 with `cloudflared tunnel --url http://localhost:8013` or ngrok.
 2. In ElevenLabs Agents, open **Custom LLM** and set the server URL to `https://<tunnel>/v1`, with the secret `SHADOWCALL_ELEVENLABS_SECRET`.
-3. Set the post-call webhook to `https://<tunnel>/webhook/elevenlabs/post-call`.
+3. Set the post-call webhook to `https://<tunnel>/webhook/elevenlabs/post-call`, with HMAC authentication, and put the signing secret ElevenLabs shows you in `SHADOWCALL_ELEVENLABS_WEBHOOK_SECRET`.
 4. Choose a call card in **Try a call** (or `POST /api/demo-card/{id}`) and read its script aloud. The real transcript is then scored against that card's truth.
 
 **Fallback:** **Try a call → Run through both lanes** (`POST /api/chat`) is a text-chat simulator that runs a card, or your own caller lines, through both lanes.
