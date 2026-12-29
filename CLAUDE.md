@@ -10,7 +10,7 @@ Shadow mode for a voice agent. A UK dental practice's ElevenLabs phone agent kee
   - Teacher: `https://api.mubit.ai/openai/v1`.
   - Open model: `https://api.mubit.ai/compat/{groq|together|openrouter|mistral}/v1`.
   - No direct provider calls. Sapling is a verifier, not an LLM call, but confirm the rule with Mubit staff (see ../needs.md).
-- Keys come only from env (`MUBIT_API_KEY`, `MUBIT_API_KEY_RAW`, `BANYAN_API_KEY`, `SHADOWCALL_ELEVENLABS_SECRET`). Never hardcode them, log them or commit `.env`. A pure-Python test scans for key patterns.
+- Keys come only from env (`MUBIT_API_KEY`, `MUBIT_API_KEY_RAW`, `BANYAN_API_KEY`, `SHADOWCALL_ELEVENLABS_SECRET`, `SHADOWCALL_ELEVENLABS_WEBHOOK_SECRET`). Never hardcode them, log them or commit `.env`. A pure-Python test scans for key patterns.
 - **Instructions (system prompts) in `subtasks.INSTRUCTIONS` are frozen.** Mubit defines a task by its instructions, tools, tool choice, output format and model. Changing any one of them starts a new task and resets the count towards 25. Anything that varies per call, including the policy text, goes in the user message.
 - **Held-out calls are sent with `x-middleware-record: metadata` and are never kept.** Split by session (`synth._split`). Use `metadata.session_id` on every call.
 - **Mock mode** (`SHADOWCALL_MODE=mock`) must keep working offline, and `pytest -q` must pass with no keys. Never present mock numbers as results. The UI and the report label them.
@@ -55,6 +55,7 @@ See `.env.example`. The key ones:
 - `MUBIT_ADAPTER_BASE_URL` / `MUBIT_ADAPTER_MODEL`
 - `BANYAN_API_URL`
 - `SHADOWCALL_ELEVENLABS_SECRET`
+- `SHADOWCALL_ELEVENLABS_WEBHOOK_SECRET` (signs the post-call webhook; live mode needs both)
 - `SHADOWCALL_BUFFER_WORDS`
 - `SHADOWCALL_CORRECTION` (`turn`/`off`)
 - `SHADOWCALL_MAX_RESAMPLES` (default 0)
@@ -71,7 +72,7 @@ See `.env.example`. The key ones:
 7. [ ] Hook up the ElevenLabs agent and post-call webhook. Run 3 real calls from cards.
 8. [ ] Run the v2 fast-refresh cycle live.
 9. [ ] Record a backup video of the demo. Write the submission.
-10. [ ] Stretch: Sapling endpoint for summary claims; check the ElevenLabs webhook HMAC; an audit-sample chart.
+10. [ ] Stretch: Sapling endpoint for summary claims; an audit-sample chart.
 
 ## Mubit facts (see docs/mubit-how-it-works.md)
 - **Never cross 25 kept examples on any task without Ibad's say-so.** Training starts by itself. Set `SHADOWCALL_KEEP_CAP`.

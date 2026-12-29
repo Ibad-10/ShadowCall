@@ -86,6 +86,9 @@ class Settings:
     # After a sub-task is switched, the frontier still answers this share of calls as an audit.
     audit_rate: float = field(default_factory=lambda: float(os.environ.get("SHADOWCALL_AUDIT_RATE", "0.2")))
     elevenlabs_secret: str | None = field(default_factory=lambda: os.environ.get("SHADOWCALL_ELEVENLABS_SECRET"))
+    # ElevenLabs generates this one when you create the post-call webhook; it signs each request with it.
+    elevenlabs_webhook_secret: str | None = field(
+        default_factory=lambda: os.environ.get("SHADOWCALL_ELEVENLABS_WEBHOOK_SECRET"))
 
     @property
     def live(self) -> bool:
