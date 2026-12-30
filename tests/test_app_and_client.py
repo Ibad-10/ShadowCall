@@ -128,6 +128,7 @@ def test_live_relay_omits_metadata_and_passes_on_upstream_errors(tmp_path, monke
     c = client(tmp_path)
     monkeypatch.setenv("SHADOWCALL_MODE", "live")
     monkeypatch.setenv("MUBIT_API_KEY", "test-key")
+    monkeypatch.setenv("SHADOWCALL_ELEVENLABS_SECRET", "test-secret")
     monkeypatch.delenv("TEACHER_SEND_SESSION_METADATA", raising=False)
     seen, status = [], [200]
 
@@ -136,7 +137,8 @@ def test_live_relay_omits_metadata_and_passes_on_upstream_errors(tmp_path, monke
         return httpx.Response(status[0], text="data: [DONE]\n\n" if status[0] == 200 else '{"error": {}}')
 
     monkeypatch.setattr(httpx, "AsyncClient", partial(httpx.AsyncClient, transport=httpx.MockTransport(handler)))
-    post = lambda: c.post("/v1/chat/completions", json={"messages": [], "user_id": "u1"})
+    post = lambda: c.post("/v1/chat/completions", json={"messages": [], "user_id": "u1"},
+                          headers={"Authorization": "Bearer test-secret"})
     r = post()
     assert r.status_code == 200 and r.text == "data: [DONE]\n\n" and "metadata" not in seen[0]
     status[0] = 429

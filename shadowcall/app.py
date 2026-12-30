@@ -22,7 +22,7 @@ from .pipeline import Pipeline
 from .store import Store
 from .subtasks import SUBTASKS
 from .verify import make_claim_checker
-from .voice import router as voice_router, transcript_from_post_call
+from .voice import check_webhook_signature, router as voice_router, transcript_from_post_call
 
 HERE = Path(__file__).resolve().parent
 STATIC = HERE / "static"
@@ -626,6 +626,7 @@ def create_app(db_path: str | None = None, auth_enabled: bool | None = None) -> 
             "keys": {"MUBIT_API_KEY": present(s_.mubit_api_key), "MUBIT_API_KEY_RAW": present(s_.mubit_api_key_raw),
                      "ELEVENLABS_API_KEY": present(os.environ.get("ELEVENLABS_API_KEY")),
                      "SHADOWCALL_ELEVENLABS_SECRET": present(s_.elevenlabs_secret),
+                     "SHADOWCALL_ELEVENLABS_WEBHOOK_SECRET": present(s_.elevenlabs_webhook_secret),
                      "BANYAN_API_KEY": present(s_.banyan_api_key)},
             "gate": {"min_heldout": s_.gate_min_heldout, "margin": s_.gate_margin,
                      "rollback_window": s_.gate_rollback_window, "rollback_floor": s_.gate_rollback_floor,
@@ -664,10 +665,21 @@ def create_app(db_path: str | None = None, auth_enabled: bool | None = None) -> 
         return {"demo_card": card_id}
 
     @app.post("/webhook/elevenlabs/post-call")
-    def post_call(payload: dict, bg: BackgroundTasks):
+    async def post_call(request: Request, bg: BackgroundTasks):
         """After a real call, run the sub-tasks on the real transcript against the demo card's truth."""
         if st.s.replay:
             return {"ok": True, "note": "replay mode: webhook ignored, no new calls"}
+        raw = await request.body()
+        if st.s.elevenlabs_webhook_secret:
+            check_webhook_signature(raw, request.headers.get("elevenlabs-signature", ""), st.s.elevenlabs_webhook_secret)
+        elif st.s.live:  # this route has no sign-in, and each call is scored with paid model calls
+            raise HTTPException(503, "SHADOWCALL_ELEVENLABS_WEBHOOK_SECRET not set")
+        try:
+            payload = json.loads(raw)
+        except ValueError:
+            payload = None
+        if not isinstance(payload, dict):
+            raise HTTPException(422, "expected a JSON object")
         conv, turns = transcript_from_post_call(payload)
         c = st.find_card(st.demo_card) if st.demo_card else None
         if c is None:

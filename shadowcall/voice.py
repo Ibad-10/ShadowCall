@@ -4,6 +4,8 @@ model THROUGH Mubit (unchanged behaviour = shadow mode), stripping ElevenLabs-on
 the call with a session id so Mubit groups it. Sub-tasks run after the call, off the voice path."""
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import time
@@ -42,8 +44,10 @@ async def chat_completions(request: Request):
     s = get_settings()
     if s.elevenlabs_secret:
         auth = request.headers.get("authorization", "")
-        if auth != f"Bearer {s.elevenlabs_secret}":
+        if not hmac.compare_digest(auth.encode(), f"Bearer {s.elevenlabs_secret}".encode()):
             raise HTTPException(401, "bad secret")
+    elif s.live:  # this route has no sign-in, and live calls are paid for with our key
+        raise HTTPException(503, "SHADOWCALL_ELEVENLABS_SECRET not set")
     body, session = clean_body(await request.json(), s.teacher_model, s.teacher_send_session)
 
     if not s.live:
@@ -81,6 +85,17 @@ async def chat_completions(request: Request):
             await r.aclose()
             await client.aclose()
     return StreamingResponse(relay(), media_type="text/event-stream")
+
+
+def check_webhook_signature(raw: bytes, header: str, secret: str) -> None:
+    """ElevenLabs-Signature is "t=<unix seconds>,v0=<hex HMAC-SHA256 of '<t>.<raw body>'>". 401 unless it matches."""
+    parts = dict(p.strip().partition("=")[::2] for p in header.split(","))
+    t, sent = parts.get("t", ""), parts.get("v0", "")
+    want = hmac.new(secret.encode(), t.encode() + b"." + raw, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(want.encode(), sent.encode()):
+        raise HTTPException(401, "bad signature")
+    if abs(time.time() - int(t)) > 30 * 60:  # t is signed, so it is a real number here
+        raise HTTPException(401, "stale signature")
 
 
 def transcript_from_post_call(payload: dict) -> tuple[str, list]:
