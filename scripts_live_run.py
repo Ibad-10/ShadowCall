@@ -31,7 +31,7 @@ SPEND_STOP = float(os.environ.get("SPEND_STOP_USD", "12"))
 
 s = get_settings()
 assert s.live and s.mubit_api_key, "set SHADOWCALL_MODE=live and MUBIT_API_KEY"
-s.db_path = os.environ.get("SHADOWCALL_DB", str(DATA / "live_run.db"))
+s.db_path = os.environ.get("SHADOWCALL_DB") or str(DATA / "live_run.db")
 store = Store(s.db_path)
 HDR_LOG = DATA / "live_headers.jsonl"
 red = lambda x: str(x).replace(s.mubit_api_key, "[REDACTED]")

@@ -332,3 +332,9 @@ def test_live_results_endpoint_serves_saved_file_or_nothing(tmp_path, monkeypatc
 def test_evaluation_page_labels_live_results():
     js = (STATIC / "js" / "app.js").read_text(encoding="utf-8")
     assert "/api/live-results" in js and "Live — real Mubit calls" in js and "small n" in js
+
+
+def test_confirm_dialog_forgets_the_last_answer():
+    """Esc closes a dialog without changing returnValue, so an earlier "ok" must be cleared first."""
+    js = (STATIC / "js" / "app.js").read_text(encoding="utf-8")
+    assert re.search(r'd\.returnValue = "";.*\s*d\.showModal\(\);', js)

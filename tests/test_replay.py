@@ -77,3 +77,27 @@ def test_feed_replays_real_calls_with_a_rising_cursor(tmp_path, monkeypatch):
     assert lp == 0 and vt == st.clock.t0
     t[0] = (st.clock.t1 - st.clock.t0) / 60 + 1  # one full loop later
     assert st.clock.position()[0] == 1
+
+
+def test_replay_never_touches_the_configured_database(tmp_path, monkeypatch):
+    from shadowcall.app import create_app
+    from shadowcall.store import Store
+    db = tmp_path / "shadowcall.db"
+    monkeypatch.setenv("SHADOWCALL_DB", str(db))
+    monkeypatch.setenv("SHADOWCALL_MODE", "mock")
+    before = create_app()
+    before.state.auth.create_user("owner@example.com", "a long passphrase")
+    before.state.st.store.insert("corrections", scenario_id="mine", status="human_fixed")
+    monkeypatch.setenv("SHADOWCALL_MODE", "replay")
+    app = create_app()
+    assert len(app.state.st.store.query("SELECT 1 FROM runs")) == 719
+    assert app.state.auth.login("owner@example.com", "a long passphrase")  # accounts carry over
+    kept = Store(str(db))
+    assert kept.query("SELECT scenario_id FROM corrections") == [{"scenario_id": "mine"}]
+    assert not kept.query("SELECT 1 FROM runs")
+
+
+def test_docker_image_includes_the_replay_file():
+    assert "COPY data/live_replay.json ./data/live_replay.json" in (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    ignore = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    assert "data" not in ignore and ignore.index("!data/live_replay.json") > ignore.index("data/*")

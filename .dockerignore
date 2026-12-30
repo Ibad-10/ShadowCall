@@ -4,7 +4,8 @@
 .git
 .env
 *.db
-data
+data/*
+!data/live_replay.json
 node_modules
 docs
 tests

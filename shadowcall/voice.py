@@ -21,14 +21,15 @@ router = APIRouter()
 BUFFER = os.environ.get("SHADOWCALL_BUFFER_WORDS", "")  # e.g. "One moment... " (ElevenLabs buffer-word trick)
 
 
-def clean_body(body: dict, model: str) -> tuple[dict, str]:
+def clean_body(body: dict, model: str, send_session: bool = True) -> tuple[dict, str]:
     extra = body.pop("elevenlabs_extra_body", None) or {}
     if "user_id" in body:
         body["user"] = body.pop("user_id")
     session = str(extra.get("conversation_id") or extra.get("UUID") or body.get("user") or uuid.uuid4())
     body["model"] = model
     body["stream"] = True
-    body.setdefault("metadata", {})["session_id"] = session
+    if send_session:
+        body.setdefault("metadata", {})["session_id"] = session
     return body, session
 
 
@@ -47,7 +48,7 @@ async def chat_completions(request: Request):
             raise HTTPException(401, "bad secret")
     elif s.live:  # this route has no sign-in, and live calls are paid for with our key
         raise HTTPException(503, "SHADOWCALL_ELEVENLABS_SECRET not set")
-    body, session = clean_body(await request.json(), s.teacher_model)
+    body, session = clean_body(await request.json(), s.teacher_model, s.teacher_send_session)
 
     if not s.live:
         async def mock_stream():
@@ -61,15 +62,35 @@ async def chat_completions(request: Request):
     if not s.mubit_api_key:
         raise HTTPException(500, "MUBIT_API_KEY not set")
 
-    async def relay():
-        if BUFFER:
+    client = httpx.AsyncClient(timeout=60)
+
+    async def open_upstream():
+        try:
+            r = await client.send(client.build_request(
+                "POST", f"{s.teacher_base_url.rstrip('/')}/chat/completions", json=body,
+                headers={"Authorization": f"Bearer {s.mubit_api_key}"}), stream=True)
+            if r.status_code >= 400:
+                await r.aclose()
+                raise HTTPException(r.status_code, f"Mubit {r.status_code} {r.headers.get('x-middleware-request-id')}")
+            return r
+        except BaseException:
+            await client.aclose()
+            raise
+
+    async def relay(r=None):
+        if r is None:
             yield _chunk(BUFFER, s.teacher_model).encode()
-        async with httpx.AsyncClient(timeout=60) as client:
-            async with client.stream("POST", f"{s.teacher_base_url.rstrip('/')}/chat/completions", json=body,
-                                     headers={"Authorization": f"Bearer {s.mubit_api_key}"}) as r:
-                async for chunk in r.aiter_bytes():
-                    yield chunk
-    return StreamingResponse(relay(), media_type="text/event-stream")
+            r = await open_upstream()  # the 200 has gone out, so an error here can only cut the stream off
+        try:
+            async for chunk in r.aiter_bytes():
+                yield chunk
+        finally:
+            await r.aclose()
+            await client.aclose()
+
+    # Buffer words must go out before the wait they cover. Without them, open the upstream call first,
+    # so its error status isn't hidden inside a 200 stream.
+    return StreamingResponse(relay(None if BUFFER else await open_upstream()), media_type="text/event-stream")
 
 
 def check_webhook_signature(raw: bytes, header: str, secret: str) -> None:

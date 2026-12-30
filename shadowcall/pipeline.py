@@ -149,15 +149,30 @@ class Pipeline:
         h = int(hashlib.sha256(key.encode()).hexdigest()[:8], 16) / 0xFFFFFFFF
         return h < self.s.audit_rate
 
+    @staticmethod
+    def _usable(sc, upstream) -> bool:
+        """Can the policy engine and the later sub-tasks read this extraction? Not if intent is missing,
+        a date isn't ISO or the treatment is unknown."""
+        try:
+            for st in ("policy_check", "summary"):  # between them these read every field used downstream
+                build_input(st, sc, upstream)
+            return True
+        except (TypeError, ValueError, KeyError):
+            return False
+
     # -- a full call -----------------------------------------------------------------------------
     def run_call(self, sc, phase: str = "live", chain: bool = False) -> CallOutcome:
         """phase='train' builds Mubit examples; 'eval' scores held-out; 'live' serves per the gate.
         chain=False feeds each sub-task the true upstream request (teacher forcing) so each sub-task
-        is scored on its own; chain=True feeds the served extraction downstream, as in production."""
+        is scored on its own; chain=True feeds the served extraction downstream, as in production. If
+        that extraction is malformed, the later sub-tasks are reported as failed and no model is called."""
         result = CallOutcome(sc.id)
         upstream = None
         for st in SUBTASKS:
             up = upstream if (chain and st != "extract") else None
+            if up is not None and not self._usable(sc, up):
+                result.subtasks.append(SubtaskOutcome(st, result.subtasks[0].served_by, None, False, False, None))
+                continue
             if phase == "live":
                 gate.check_rollback(self.store, self.s, st, sc.policy_version)
             g = self.store.gate_state(st)

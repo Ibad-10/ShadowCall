@@ -9,7 +9,7 @@ from shadowcall.subtasks import correction_note
 from shadowcall.verify import make_claim_checker
 
 s = get_settings(); assert s.live, "set SHADOWCALL_MODE=live"
-s.db_path = os.environ.get("SHADOWCALL_DB", "data/correct_live.db"); s.keep_cap = 1
+s.db_path = os.environ.get("SHADOWCALL_DB") or "data/correct_live.db"; s.keep_cap = 1
 store = Store(s.db_path)
 cards = {c.id: c for c in synth.load("data/cards_v1_s7.jsonl")}
 p = evalh.make_pipeline(s, store, make_claim_checker(s))

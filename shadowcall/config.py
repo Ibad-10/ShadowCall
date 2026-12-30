@@ -71,7 +71,7 @@ class Settings:
     # Safety cap: at most this many record=full keeps per sub-task in this database (0 = no cap).
     # Mubit starts training by itself at 25 kept examples, so live tests set a small cap.
     keep_cap: int = field(default_factory=lambda: int(os.environ.get("SHADOWCALL_KEEP_CAP", "0")))
-    db_path: str = field(default_factory=lambda: os.environ.get("SHADOWCALL_DB", str(ROOT / "data" / "shadowcall.db")))
+    db_path: str = field(default_factory=lambda: os.environ.get("SHADOWCALL_DB") or str(ROOT / "data" / "shadowcall.db"))
     # Promotion gate thresholds (held-out, verifier-scored).
     gate_min_heldout: int = field(default_factory=lambda: int(os.environ.get("GATE_MIN_HELDOUT", "20")))
     gate_margin: float = field(default_factory=lambda: float(os.environ.get("GATE_MARGIN", "0.0")))
