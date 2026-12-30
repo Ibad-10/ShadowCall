@@ -303,8 +303,9 @@ def create_app(db_path: str | None = None, auth_enabled: bool | None = None) -> 
                      t, st.policy)
             dis = q("SELECT who_right, COUNT(*) n FROM disagreements WHERE subtask=? AND policy_version=? GROUP BY who_right",
                     t, st.policy)
-            held = q("SELECT lane, AVG(passed) acc, COUNT(*) n FROM runs WHERE subtask=? AND phase='eval' AND "
-                     "policy_version=? GROUP BY lane", t, st.policy)
+            # Newest result per call, like the gate, so a retest shows the score the gate used.
+            held = q("SELECT lane, AVG(passed) acc, COUNT(*) n FROM runs WHERE id IN (SELECT MAX(id) FROM runs WHERE "
+                     "subtask=? AND phase='eval' AND policy_version=? GROUP BY scenario_id, lane) GROUP BY lane", t, st.policy)
             live = q("SELECT lane, served, AVG(passed) acc, COUNT(*) n, AVG(latency_ms) lat FROM runs WHERE subtask=? "
                      "AND phase='live' AND policy_version=? GROUP BY lane, served", t, st.policy)
             out["subtasks"][t] = {"gate": g, "kept": kept, "corrections": corr, "disagreements": dis,

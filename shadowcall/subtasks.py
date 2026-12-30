@@ -171,7 +171,7 @@ def score(subtask: str, output: dict | None, truth: dict, claim_check: Callable[
             if not claim_check(output.get("summary", ""), truth):
                 wrong.append("summary_claims")
                 note = "summary makes a claim the evidence does not support"
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: int() of 1e999, which JSON reads as infinity
         return Score(False, ["<malformed>"], "a field has the wrong type")
     return Score(not wrong, wrong, note)
 

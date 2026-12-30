@@ -62,29 +62,35 @@ async def chat_completions(request: Request):
     if not s.mubit_api_key:
         raise HTTPException(500, "MUBIT_API_KEY not set")
 
-    # Open the upstream call before answering, so its error status isn't hidden inside a 200 stream.
     client = httpx.AsyncClient(timeout=60)
-    try:
-        r = await client.send(client.build_request(
-            "POST", f"{s.teacher_base_url.rstrip('/')}/chat/completions", json=body,
-            headers={"Authorization": f"Bearer {s.mubit_api_key}"}), stream=True)
-        if r.status_code >= 400:
-            await r.aclose()
-            raise HTTPException(r.status_code, f"Mubit {r.status_code} {r.headers.get('x-middleware-request-id')}")
-    except BaseException:
-        await client.aclose()
-        raise
 
-    async def relay():
+    async def open_upstream():
         try:
-            if BUFFER:
-                yield _chunk(BUFFER, s.teacher_model).encode()
+            r = await client.send(client.build_request(
+                "POST", f"{s.teacher_base_url.rstrip('/')}/chat/completions", json=body,
+                headers={"Authorization": f"Bearer {s.mubit_api_key}"}), stream=True)
+            if r.status_code >= 400:
+                await r.aclose()
+                raise HTTPException(r.status_code, f"Mubit {r.status_code} {r.headers.get('x-middleware-request-id')}")
+            return r
+        except BaseException:
+            await client.aclose()
+            raise
+
+    async def relay(r=None):
+        if r is None:
+            yield _chunk(BUFFER, s.teacher_model).encode()
+            r = await open_upstream()  # the 200 has gone out, so an error here can only cut the stream off
+        try:
             async for chunk in r.aiter_bytes():
                 yield chunk
         finally:
             await r.aclose()
             await client.aclose()
-    return StreamingResponse(relay(), media_type="text/event-stream")
+
+    # Buffer words must go out before the wait they cover. Without them, open the upstream call first,
+    # so its error status isn't hidden inside a 200 stream.
+    return StreamingResponse(relay(None if BUFFER else await open_upstream()), media_type="text/event-stream")
 
 
 def check_webhook_signature(raw: bytes, header: str, secret: str) -> None:

@@ -146,6 +146,51 @@ def test_live_relay_omits_metadata_and_passes_on_upstream_errors(tmp_path, monke
     assert r.status_code == 429 and not r.headers["content-type"].startswith("text/event-stream")
 
 
+def test_buffer_words_go_out_before_the_upstream_call(monkeypatch):
+    import asyncio
+    from starlette.requests import Request
+    from shadowcall import voice
+    for k, v in {"SHADOWCALL_MODE": "live", "MUBIT_API_KEY": "k", "SHADOWCALL_ELEVENLABS_SECRET": "x"}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(voice, "BUFFER", "One moment... ")
+    asked = []
+
+    def handler(req):
+        asked.append(1)
+        return httpx.Response(200, text="data: [DONE]\n\n")
+
+    monkeypatch.setattr(httpx, "AsyncClient", partial(httpx.AsyncClient, transport=httpx.MockTransport(handler)))
+
+    async def receive():
+        return {"type": "http.request", "body": b'{"messages": []}', "more_body": False}
+
+    async def go():
+        req = Request({"type": "http", "method": "POST", "headers": [(b"authorization", b"Bearer x")]}, receive)
+        chunks = (await voice.chat_completions(req)).body_iterator
+        first = await anext(chunks)
+        assert b"One moment" in first and not asked
+        assert [c async for c in chunks] == [b"data: [DONE]\n\n"] and asked
+
+    asyncio.run(go())
+
+
+def test_console_shows_the_newest_score_per_call(tmp_path):
+    from shadowcall.store import Store
+    c, st = client(tmp_path), Store(str(tmp_path / "t.db"))
+    policy = c.get("/api/summary").json()["policy"]
+    for passed in (0, 1):  # first test, then the retest after a retrain
+        for i in range(4):
+            st.insert("runs", subtask="extract", lane="shadow", phase="eval", split="heldout", policy_version=policy,
+                      scenario_id=f"h{i}", passed=passed)
+    held = c.get("/api/summary").json()["subtasks"]["extract"]["heldout"]
+    assert held == [{"lane": "shadow", "acc": 1.0, "n": 4}]
+
+
+def test_a_number_too_big_for_int_is_a_wrong_answer_not_a_crash():
+    from shadowcall.subtasks import score
+    assert not score("form_fill", json.loads('{"fee_gbp": 1e999, "deposit_gbp": 1e999, "price_gbp": 1e999}'), {}).passed
+
+
 def test_env_example_works_sourced_and_with_docker_env_file(monkeypatch):
     lines = [x for x in (ROOT / ".env.example").read_text(encoding="utf-8").splitlines() if x and not x.startswith("#")]
     env = dict(x.split("=", 1) for x in lines)  # Docker takes everything after the = as it is
